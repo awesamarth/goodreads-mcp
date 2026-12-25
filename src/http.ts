@@ -142,13 +142,17 @@ function requestOnce(urlOrPath: string, o: RequestOptions = {}): Promise<Res> {
  * (Node's fetch doesn't, and Goodreads then redirects in a loop).
  */
 async function follow(url: string, init: { method: string; headers: Record<string, string>; body?: string }, withCookies: boolean) {
+  // Keep cookies, custom headers and replayable request bodies on their intended origin.
+  const allowedOrigin = withCookies ? ORIGIN : new URL(url).origin;
   let { method, body } = init;
   for (let hop = 0; hop < 10; hop++) {
+    if (new URL(url).origin !== allowedOrigin)
+      throw new GoodreadsError("Refusing a cross-origin request", "forbidden");
     const headers = { ...init.headers };
-    if (withCookies && url.startsWith(ORIGIN)) headers.cookie = session.cookieHeader();
+    if (withCookies) headers.cookie = session.cookieHeader();
     else delete headers.cookie;
     const res = await fetch(url, { method, headers, body, redirect: "manual" });
-    if (withCookies && url.startsWith(ORIGIN)) session.absorb(res);
+    if (withCookies) session.absorb(res);
     const loc = res.headers.get("location");
     if (res.status < 300 || res.status >= 400 || !loc) return { res, finalUrl: url };
     await res.body?.cancel();
@@ -166,7 +170,7 @@ function check(res: Response, url: string, text: string, path: string, o: Reques
   if (res.status === 202 && (res.headers.get("x-amzn-waf-action") || !text.trim()))
     throw new GoodreadsError(`Goodreads put a bot check on ${path.split("?")[0]}. Retry in a few minutes.`, "waf");
   if (res.status === 429) throw new GoodreadsError("Goodreads is rate limiting; slow down", "rate_limited");
-  if (o.requireAuth !== false && url.startsWith(ORIGIN)) {
+  if (o.requireAuth !== false && new URL(url).origin === ORIGIN) {
     const p = new URL(url).pathname;
     if (p.startsWith("/user/sign_in") || p.startsWith("/ap/signin") || p.startsWith("/user/new"))
       throw new GoodreadsError("The Goodreads login has expired. Call the login tool.", "not_signed_in");
